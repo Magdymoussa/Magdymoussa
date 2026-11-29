@@ -704,8 +704,14 @@ settings.setdefault('start_with_windows', True)
 # AMIR SAT desktop interface (Tkinter / Windows 8 compatible)
 root = tk.Tk()
 root.title('AMIR SAT | PROFESSIONAL 3D TV PLAYOUT')
-root.geometry('1536x1024')
-root.minsize(1050, 690)
+root.geometry('1200x680')
+root.minsize(1100, 620)
+root.resizable(True, True)
+# Start centered on the desktop instead of opening maximized/full-screen.
+root.update_idletasks()
+screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+start_w, start_h = 1200, 680
+root.geometry('%dx%d+%d+%d' % (start_w, start_h, max(0, (screen_w-start_w)//2), max(0, (screen_h-start_h)//2)))
 BG, NAVY, BLUE = '#0b0912', '#171126', '#9b63ff'
 PANEL, PANEL_EDGE, PURPLE_HI = '#171322', '#493568', '#b78cff'
 root.configure(bg=BG)
@@ -965,7 +971,50 @@ tk.Label(preview_controls,textvariable=preview_title,fg='white',bg='#11101a',
 ttk.Button(preview_controls,text='Start VLC Preview',command=start_vlc_preview).pack(side='right',padx=4,pady=2)
 ttk.Button(preview_controls,text='Stop',command=stop_vlc_preview).pack(side='right',padx=4,pady=2)
 
-notebook=ttk.Notebook(right); notebook.pack(fill='both',expand=True,padx=6,pady=7)
+channel_settings_card = tk.Frame(right, bg='#21182f', bd=3, relief='ridge',
+                                  highlightthickness=1, highlightbackground='#76549c')
+channel_settings_card.pack(fill='both', expand=True, padx=7, pady=7)
+tk.Label(channel_settings_card, text='CHANNEL CONTROL', bg='#21182f', fg='#c4a7ff',
+         font=('Segoe UI', 12, 'bold')).pack(anchor='w', padx=12, pady=(14, 8))
+tk.Label(channel_settings_card, text='Select a channel from the list, then open its own settings page.',
+         bg='#21182f', fg='#eee7fa', wraplength=300, justify='left',
+         font=('Segoe UI', 10)).pack(anchor='w', padx=12, pady=6)
+tk.Button(channel_settings_card, text='⚙  OPEN CHANNEL SETTINGS', command=lambda: open_channel_settings(),
+          bg='#65359b', fg='white', activebackground='#8951c4', activeforeground='white',
+          font=('Segoe UI', 10, 'bold'), relief='raised', bd=3, padx=12, pady=9).pack(anchor='w', padx=12, pady=12)
+tk.Label(channel_settings_card, text='Each channel has independent Video, Audio, Logo / OSD, Playlist, Playback and Recovery settings.',
+         bg='#21182f', fg='#bda6e8', wraplength=300, justify='left',
+         font=('Segoe UI', 9)).pack(anchor='w', padx=12, pady=6)
+
+# Per-channel settings live in their own window, not beside the channel list.
+settings_window = tk.Toplevel(root)
+settings_window.title('AMIR SAT | CHANNEL SETTINGS')
+settings_window.geometry('900x620')
+settings_window.minsize(760, 520)
+settings_window.resizable(True, True)
+settings_window.configure(bg=BG)
+settings_window.withdraw()
+notebook=ttk.Notebook(settings_window); notebook.pack(fill='both',expand=True,padx=8,pady=8)
+
+def open_channel_settings(event=None):
+    # Save the currently displayed channel before opening the selected channel.
+    if not apply():
+        return
+    populate()
+    settings_window.title('AMIR SAT | SETTINGS - %s' % channels[selected].get('name', 'Channel'))
+    settings_window.deiconify()
+    settings_window.lift()
+    try:
+        settings_window.focus_force()
+    except tk.TclError:
+        pass
+
+def hide_channel_settings():
+    if apply():
+        settings_window.withdraw()
+
+settings_window.protocol('WM_DELETE_WINDOW', hide_channel_settings)
+
 settings_tab=ttk.Frame(notebook,padding=10); playlist_tab=ttk.Frame(notebook,padding=10)
 logo_tab=ttk.Frame(notebook,padding=10); graphics_tab=ttk.Frame(notebook,padding=10); advanced_tab=ttk.Frame(notebook,padding=10); ad_tab=ttk.Frame(notebook,padding=10); schedule_tab=ttk.Frame(notebook,padding=10)
 notebook.add(settings_tab,text='Channel Settings'); notebook.add(playlist_tab,text='Playlist')
@@ -1147,6 +1196,13 @@ def choose(event=None):
         if not apply():tree.selection_set(str(selected));return
         stop_vlc_preview(False);selected=n;populate()
 tree.bind('<<TreeviewSelect>>',choose)
+def open_settings_from_row(event):
+    row_id = tree.identify_row(event.y)
+    if row_id:
+        # Let TreeviewSelect update the active channel before showing its settings.
+        root.after(120, open_channel_settings)
+tree.bind('<ButtonRelease-1>', open_settings_from_row)
+tree.bind('<Double-1>', lambda event: open_channel_settings())
 
 # Common video containers. Stream-copy keeps the original audio/video codecs;
 # container/codec compatibility with MPEG-TS output still applies.
@@ -1659,12 +1715,16 @@ def overlay_editor():
 def save_all():
     if apply():messagebox.showinfo('Saved','All channel settings saved successfully')
 
-controls=tk.Frame(root,bg='#211a32',pady=7);controls.pack(fill='x')
-for label,fn in [('＋ Add Folder',add_folder),('＋ Add Files',add_videos),('▶ Preview',preview_selected),('Overlay Editor',overlay_editor),('Movie Promo',promo_manager),
-                 ('▶ Start Channel',start_selected),('■ Stop Channel',stop_selected),
-                 ('Start All',start_all),('Stop All',stop_all),('Save All',save_all),
-                 ('Global Settings',global_settings),('Defender Optimization',defender_optimization),('Test NVIDIA',lambda:ffmpeg_diagnostics(root)),('Exit',lambda:close())]:
-    ttk.Button(controls,text=label,command=fn).pack(side='left',padx=3)
+controls=tk.Frame(root,bg='#211a32',pady=4);controls.pack(fill='x',padx=7,pady=2)
+control_rows = [
+    [('＋ Add Folder',add_folder),('＋ Add Files',add_videos),('⚙ Channel Settings',open_channel_settings),('▶ Preview',preview_selected),('Overlay Editor',overlay_editor),('Movie Promo',promo_manager),('▶ Start Channel',start_selected),('■ Stop Channel',stop_selected)],
+    [('Start All',start_all),('Stop All',stop_all),('Save All',save_all),('Global Settings',global_settings),('Defender Optimization',defender_optimization),('Test NVIDIA',lambda:ffmpeg_diagnostics(root)),('Exit',lambda:close())]
+]
+for row_items in control_rows:
+    row_frame=tk.Frame(controls,bg='#211a32')
+    row_frame.pack(fill='x',pady=2)
+    for label,fn in row_items:
+        ttk.Button(row_frame,text=label,command=fn).pack(side='left',padx=3,fill='x',expand=True)
 # Performance HUD: separate raised tiles for a control-room dashboard look.
 footer=tk.Frame(root,bg='#0b0912',pady=5)
 footer.pack(fill='x',padx=7,pady=(0,7))
