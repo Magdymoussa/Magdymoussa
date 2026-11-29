@@ -1,0 +1,71 @@
+name: Build AMIR SAT Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+          architecture: 'x64'
+      - name: Verify project files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in @('app.py', 'amir_sat_banner.png')) {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Required project file missing: $file" }
+          }
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade 'pip<25'
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
+          python -m pip install pyinstaller==5.13.2 pillow==10.2.0 psutil==5.9.8 python-vlc==3.0.20123
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+      - name: Download and verify FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile 'ffmpeg.zip'
+          Expand-Archive -LiteralPath 'ffmpeg.zip' -DestinationPath 'ffmpeg-package' -Force
+          $ff = Get-ChildItem -Path 'ffmpeg-package' -Filter 'ffmpeg.exe' -Recurse -File | Select-Object -First 1
+          if (!$ff) { throw 'ffmpeg.exe not found in downloaded archive' }
+          Copy-Item -LiteralPath $ff.FullName -Destination 'ffmpeg.exe' -Force
+          & '.\ffmpeg.exe' -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg verification failed' }
+      - name: Build portable One Folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name AMIR-SAT-TV-Playout --hidden-import=vlc --add-data 'amir_sat_banner.png;.' app.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
+          $output = 'dist/AMIR-SAT-TV-Playout'
+          if (!(Test-Path "$output/AMIR-SAT-TV-Playout.exe")) { throw 'Application EXE missing from output' }
+          Copy-Item -LiteralPath 'ffmpeg.exe' -Destination "$output/ffmpeg.exe" -Force
+          if (!(Test-Path "$output/ffmpeg.exe")) { throw 'FFmpeg missing from output' }
+      - name: Create distributable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path 'dist/AMIR-SAT-TV-Playout/*' -DestinationPath 'dist/AMIR-SAT-TV-Playout-Windows-x64.zip' -CompressionLevel Optimal
+          if (!(Test-Path 'dist/AMIR-SAT-TV-Playout-Windows-x64.zip')) { throw 'ZIP package was not created' }
+      - name: Upload final package
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMIR-SAT-TV-Playout-Windows-x64
+          path: dist/AMIR-SAT-TV-Playout-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
